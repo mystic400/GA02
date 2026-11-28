@@ -2,7 +2,7 @@ import numpy as np
 from agent import DeepQLearningAgent, BreadthFirstSearchAgent
 from game_environment import Snake
 import matplotlib.pyplot as plt
-from tensorflow.keras import Model
+import torch
 import json
 import os
 import sys
@@ -43,13 +43,17 @@ env.print_game()
 
 # define temporary model to get intermediate outputs
 layer_num = 1
-model_temp = Model(inputs=agent._model.input, outputs=agent._model.layers[layer_num].output)
-output_temp = model_temp.predict(s.reshape(1, board_size, board_size, frames))[0,:,:,:]
+# Keras layer index 0 was the Input layer, PyTorch model has no input layer
+def model_temp_predict(x):
+    with torch.no_grad():
+        return agent._model(agent._to_tensor(x), upto=layer_num-1).cpu().numpy()
+output_temp = model_temp_predict(s.reshape(1, board_size, board_size, frames))[0,:,:,:]
 print('selected layer shape : ', output_temp.shape)
 
 # save layer weights
 plt.clf()
-w = agent._model.layers[layer_num].weights[0].numpy()
+# PyTorch conv weights are (out, in, h, w), transpose to Keras (h, w, in, out)
+w = list(agent._model.layer_blocks.values())[layer_num-1][0].weight.detach().cpu().numpy().transpose(2, 3, 1, 0)
 nrows, ncols = (w.shape[2]*w.shape[3])//8, 8
 fig, axs = plt.subplots(nrows, ncols, figsize=(17, 17))
 for i in range(nrows):
@@ -66,7 +70,7 @@ fig = plt.figure(figsize=(17,17))
 while(not done):
     # print(s[:,:,0])
     # print('##########')
-    output_temp = model_temp.predict(s.reshape(1, board_size, board_size, frames))[0,:,:,:]
+    output_temp = model_temp_predict(s.reshape(1, board_size, board_size, frames))[0,:,:,:]
     # play game
     action = agent.move(s, env.get_legal_moves(), env.get_values())
     next_s, _, done, _, _ = env.step(action)
