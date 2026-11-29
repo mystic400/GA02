@@ -1,96 +1,66 @@
+# plot the training curves of the v17.1 model, PyTorch run compared with
+# the original TensorFlow run, saves images/model_logs_v17.1.png
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 
-df_base = pd.read_csv('model_logs/v15.1.csv')
-df_batch = pd.read_csv('model_logs/v15.4.csv')
-df_super = pd.read_csv('model_logs/v15.2.csv')
-df_reward = pd.read_csv('model_logs/v15.3.csv')
+version = 'v17.1'
+window = 20 # moving average window (in log points, 1 log point = 500 iterations)
 
-df_base['length_mean_ma'] = df_base['length_mean'].rolling(10).mean()
-df_batch['length_mean_ma'] = df_batch['length_mean'].rolling(10).mean()
-df_super['length_mean_ma'] = df_super['length_mean'].rolling(10).mean()
-df_reward['length_mean_ma'] = df_reward['length_mean'].rolling(10).mean()
-df_base['loss_ma'] = df_base['loss'].rolling(10).mean()
-df_batch['loss_ma'] = df_batch['loss'].rolling(10).mean()
-df_super['loss_ma'] = df_super['loss'].rolling(10).mean()
-df_reward['loss_ma'] = df_reward['loss'].rolling(10).mean()
+runs = [('PyTorch', 'model_logs/{:s}.csv'.format(version), '#2a78d6'),
+        ('TensorFlow (original)', 'model_logs/{:s}_tensorflow.csv'.format(version), '#eb6834')]
+ink, muted, grid = '#0b0b0b', '#898781', '#e1e0d9'
 
-fig, axs = plt.subplots(1, 1, figsize=(8, 8))
-axs.set_title('Snake Mean Length vs Training Batch Size')
+fig, axs = plt.subplots(2, 1, figsize=(9, 7.5), sharex=True,
+                        gridspec_kw={'height_ratios': [3, 2]})
+fig.patch.set_facecolor('#fcfcfb')
+end_labels = []
+for name, path, color in runs:
+    df = pd.read_csv(path)
+    df['loss'] = pd.to_numeric(df['loss'], errors='coerce')
+    x = df['iteration']
+    length_ma = df['length_mean'].rolling(window, min_periods=1).mean()
+    loss_ma = df['loss'].rolling(window, min_periods=1).mean()
+    # raw evaluation values are noisy (8 games), keep them faint
+    axs[0].plot(x, df['length_mean'], color=color, alpha=0.18, linewidth=1)
+    axs[0].plot(x, length_ma, color=color, linewidth=2, label=name)
+    end_labels.append([name, x.iloc[-1], length_ma.iloc[-1]])
+    axs[1].plot(x, loss_ma, color=color, linewidth=2, label=name)
 
-axs.plot(df_base['iteration'][:200], df_base['length_mean'][:200], 
-        label='Batch Size 64', color='skyblue')
-axs.plot(df_batch['iteration'][:200], df_batch['length_mean'][:200], 
-        label='Batch Size 128', color='bisque')
-
-axs.plot(df_base['iteration'][9:200], df_base['length_mean_ma'][9:200], 
-        label='Batch Size 64 Moving Average', color='blue')
-axs.plot(df_batch['iteration'][9:200], df_batch['length_mean_ma'][9:200], 
-        label='Batch Size 128 Moving Average', color='red')
-
-axs.set_ylabel('Mean Length')
-axs.set_xlabel('Iteration')
-
-plt.legend()
-plt.show()
-
-
-fig, axs = plt.subplots(1, 1, figsize=(8, 8))
-axs.set_title('Snake Mean Length vs PreTraining')
-
-axs.plot(df_base['iteration'][:100], df_base['length_mean'][:100], 
-        label='DQN', color='skyblue')
-axs.plot(df_super['iteration'][:100], df_super['length_mean'][:100], 
-        label='DQN PreTrained', color='bisque')
-
-axs.plot(df_base['iteration'][9:100], df_base['length_mean_ma'][9:100], 
-        label='DQN Moving Average', color='blue')
-axs.plot(df_super['iteration'][9:100], df_super['length_mean_ma'][9:100], 
-        label='DQN PreTrained Moving Average', color='red')
-
-axs.set_ylabel('Mean Length')
-axs.set_xlabel('Iteration')
-
-plt.legend()
-plt.show()
-
-
-fig, axs = plt.subplots(1, 1, figsize=(8, 8))
-axs.set_title('Snake Mean Length vs Reward Type')
-
-axs.plot(df_base['iteration'][:100], df_base['length_mean'][:100], 
-        label='Static Reward', color='skyblue')
-axs.plot(df_reward['iteration'][:100], df_reward['length_mean'][:100], 
-        label='Length Dependent Reward', color='bisque')
-
-axs.plot(df_base['iteration'][9:100], df_base['length_mean_ma'][9:100], 
-        label='Static Reward Moving Average', color='blue')
-axs.plot(df_reward['iteration'][9:100], df_reward['length_mean_ma'][9:100], 
-        label='Length Dependent Reward Moving Average', color='red')
-
-axs.set_ylabel('Mean Length')
-axs.set_xlabel('Iteration')
-
-plt.legend()
-plt.show()
-
-
-fig, axs = plt.subplots(1, 1, figsize=(8, 8))
-axs.set_title('Snake Mean Length vs Reward Type')
-
-axs.plot(df_base['iteration'][:100], df_base['loss'][:100], 
-        label='Static Reward', color='skyblue')
-axs.plot(df_reward['iteration'][:100], df_reward['loss'][:100], 
-        label='Length Dependent Reward', color='bisque')
-
-axs.plot(df_base['iteration'][9:100], df_base['loss_ma'][9:100], 
-        label='Static Reward Moving Average', color='blue')
-axs.plot(df_reward['iteration'][9:100], df_reward['loss_ma'][9:100], 
-        label='Length Dependent Reward Moving Average', color='red')
-
-axs.set_ylabel('Mean Length')
-axs.set_xlabel('Iteration')
-
-plt.legend()
-plt.show()
+# direct labels at the line ends, pushed apart if they would overlap
+end_labels.sort(key=lambda l: l[2])
+for i in range(1, len(end_labels)):
+    end_labels[i].append(max(end_labels[i][2], end_labels[i-1][-1] + 1.4))
+end_labels[0].append(end_labels[0][2])
+for name, x_end, y_end, y_text in end_labels:
+    axs[0].annotate('{:s}  {:.1f}'.format(name, y_end), (x_end, y_end),
+                    xytext=(x_end*1.015, y_text), va='center', fontsize=9, color=ink)
+axs[0].set_title('Snake v17.1: mean length of the greedy agent during training',
+                 loc='left', fontsize=12, color=ink)
+axs[0].set_ylabel('Mean snake length\n({:d}-point moving average)'.format(window))
+axs[1].set_ylabel('Huber loss\n(moving average)')
+axs[1].set_xlabel('Training iteration')
+axs[0].legend(loc='upper left', frameon=False)
+for ax in axs:
+    ax.set_facecolor('#fcfcfb')
+    ax.grid(axis='y', color=grid, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ['top', 'right']:
+        ax.spines[side].set_visible(False)
+    for side in ['left', 'bottom']:
+        ax.spines[side].set_color(muted)
+    ax.tick_params(colors=muted)
+    ax.yaxis.label.set_color(ink)
+    ax.xaxis.label.set_color(ink)
+axs[0].set_ylim(bottom=0)
+axs[1].set_ylim(bottom=0)
+# leave room on the right for the end labels, ticks only over the data
+x_max = max(l[1] for l in end_labels)
+axs[0].set_xlim(0, x_max*1.3)
+ticks = [v for v in range(0, int(x_max)+1, 50000)]
+axs[1].set_xticks(ticks)
+axs[1].set_xticklabels(['{:d}k'.format(v//1000) if v else '0' for v in ticks])
+plt.tight_layout()
+fig.savefig('images/model_logs_{:s}.png'.format(version), dpi=110)
+print('saved images/model_logs_{:s}.png'.format(version))

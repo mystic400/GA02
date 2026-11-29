@@ -1,28 +1,30 @@
-import numpy as np
-from agent import DeepQLearningAgent, BreadthFirstSearchAgent
+# script to visualize the first conv layer weights and its activations
+# while the trained agent plays a game (needs ffmpeg for the video)
+from agent import DeepQLearningAgent
 from game_environment import Snake
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import torch
 import json
 import os
-import sys
 
 # some global variables
-version = 'v15.1'
-iteration = 188000
+version = 'v17.1'
+iteration = 175000
 
 with open('model_config/{:s}.json'.format(version), 'r') as f:
     m = json.loads(f.read())
     board_size = m['board_size']
     frames = m['frames'] # keep frames >= 2
     max_time_limit = m['max_time_limit']
-    supervised = bool(m['supervised'])
     n_actions = m['n_actions']
     obstacles = bool(m['obstacles'])
 max_time_limit = -1
 
 # setup the environment
-env = Snake(board_size=board_size, frames=frames, max_time_limit=max_time_limit)
+env = Snake(board_size=board_size, frames=frames, max_time_limit=max_time_limit,
+            obstacles=obstacles, version=version)
 s = env.reset()
 # setup the agent
 agent = DeepQLearningAgent(board_size=board_size, frames=frames, n_actions=n_actions,
@@ -31,22 +33,14 @@ agent = DeepQLearningAgent(board_size=board_size, frames=frames, n_actions=n_act
 # load weights into the agent
 agent.load_model(file_path='models/{:s}/'.format(version), iteration=iteration)
 
-'''
-# make some moves
-for i in range(3):
-    env.print_game()
-    action = agent.move(s)
-    next_s, _, _, _, _ = env.step(action)
-    s = next_s.copy()
-env.print_game()
-'''
-
 # define temporary model to get intermediate outputs
 layer_num = 1
 # Keras layer index 0 was the Input layer, PyTorch model has no input layer
 def model_temp_predict(x):
     with torch.no_grad():
-        return agent._model(agent._to_tensor(x), upto=layer_num-1).cpu().numpy()
+        # normalize the board the same way as when the agent plays
+        return agent._model(agent._to_tensor(agent._prepare_input(x)),
+                            upto=layer_num-1).cpu().numpy()
 output_temp = model_temp_predict(s.reshape(1, board_size, board_size, frames))[0,:,:,:]
 print('selected layer shape : ', output_temp.shape)
 
@@ -72,7 +66,7 @@ while(not done):
     # print('##########')
     output_temp = model_temp_predict(s.reshape(1, board_size, board_size, frames))[0,:,:,:]
     # play game
-    action = agent.move(s, env.get_legal_moves(), env.get_values())
+    action = agent.move(s, env.get_legal_moves())
     next_s, _, done, _, _ = env.step(action)
     # visualize weights, we will add the game state as well
     plt.clf()

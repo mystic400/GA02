@@ -1,138 +1,20 @@
 # some utility functions for the project
-from tqdm import tqdm
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 import matplotlib.animation as animation
 import numpy as np
-import time
-import pandas as pd
-import sys
-
-def calculate_discounted_rewards(rewards, discount_factor=0.99):
-    """Utility to calculate rewards discounted for
-    future values, useful in policy gradient, A2C
-    
-    Parameters
-    ----------
-    rewards : list
-        list containing individual step rewards for a single game
-    discount_factor : float, optional
-        the discount factor to apply for accounting future rewards
-        advisable to keep below one to get convergence
-    
-    Returns
-    ------
-    discounted rewards : list
-        same size as rewads, but accounting for future discounts
-    """
-    discounted_rewards = np.zeros(rewards.shape, dtype=np.int16)
-    discounted_rewards[rewards.shape[0]-1] = rewards[rewards.shape[0]-1]
-    i = rewards.shape[0] - 2
-    while(i > -1):
-        discounted_rewards[i] = rewards[i] + discount_factor * discounted_rewards[i+1]
-        i -= 1
-    return discounted_rewards.copy()
-
-def play_game(env, agent, n_actions, n_games=100, epsilon=0.01, record=True,
-              verbose=False, reset_seed=False, sample_actions=False,
-              reward_type='current'):
-    '''
-    function to play some games and return the rewards list
-    has reset seed option to keep the board exactly same every time
-    if epsilon is being used, it should be between 0 to 1
-    use negative epsilon in case using on policy algorithms
-    this function runs env sequentially
-    play_game2 is for the parallel env implementation
-
-    Parameters
-    ----------
-    env : Environment Object
-    agent : Agent object
-        interacts with env
-    n_actions : int
-        count of actions
-    n_games : int, optional
-        Total games to play
-    epsilon : float, optional
-        for epsilon greedy policy, value < 0 means
-        no epsilon, and > 0 means always random policy
-    record : bool, optional
-        whether to add frames to agent buffer
-    verbose : bool, optional
-        whether to show progress (deprecated)
-    reset_seed : bool, optional
-        whether to reset numpy seed every time
-    sample_actions : bool, optional
-        whether to sample actions from agent probability dist
-    reward_type : str, optional
-        'current' or 'discounted future', latter used in policy gradient
-
-    Returns
-    -------
-    rewards : list
-        contains total reward values across n_games 
-    '''
-    # epsilon = min(max(0, epsilon), 1)
-    rewards = []
-    iterator = tqdm(range(n_games)) if verbose else range(n_games)
-    for _ in iterator:
-        if(reset_seed):
-            np.random.seed(429834)
-        rewards.append(0)
-        s = env.reset()
-        # done set only for first run of while loop
-        done = 0
-        # the following is useful for discounted rewards as not known in advance
-        s_list, action_list, reward_list, next_s_list, done_list = [], [], [], [], []
-        while(not done):
-            if(np.random.random() <= epsilon):
-                # use epsilon greedy policy to get next action
-                action = np.random.choice(list(range(n_actions)))
-            else:
-                if(sample_actions):
-                    # sample from prob dist
-                    probs = agent.get_action_proba(s)
-                    action = np.random.choice(n_actions, p=probs)
-                else:
-                    # get action with best q value
-                    action = agent.move(s, env.get_values())
-            next_s, reward, done, info = env.step(action)
-
-            if(record and (info['termination_reason'] != 'time_up')):
-                if(reward_type == 'current'):
-                    agent.add_to_buffer(s, action, reward, next_s, done)
-                elif(reward_type == 'discounted_future'):
-                    # add everything later to the buffer
-                    s_list.append(s.copy())
-                    action_list.append(action)
-                    reward_list.append(reward)
-                    next_s_list.append(next_s.copy())
-                    done_list.append(done)
-                else:
-                    assert reward_type in ['current', 'discounted_future'], \
-                            'reward type not understood !'
-            s = next_s.copy()
-            # update current game total rewards
-            rewards[-1] += reward
-        # if using future discounted rewards, then add everything to buffer here
-        if(record and reward_type == 'discounted_future'):
-            reward_list = calculate_discounted_rewards(reward_list, agent.get_gamma())
-            for i in range(len(reward_list)):
-                agent.add_to_buffer(s_list[i], action_list[i], reward_list[i],\
-                                    next_s_list[i], done_list[i])
-    return rewards
+import os
+import shutil
+import subprocess
 
 def play_game2(env, agent, n_actions, n_games=100, epsilon=0.01, record=True,
-              verbose=False, reset_seed=False, sample_actions=False,
-              reward_type='current', frame_mode=False, total_frames=10,
-              total_games=None, stateful=False, debug=False):
+               reset_seed=False, frame_mode=False, total_frames=10,
+               total_games=None, stateful=False):
     '''
-    function to play some games and return the rewards list
+    function to play some games with the parallel numpy env (SnakeNumpy)
+    and return the total rewards, lengths and games played,
     has reset seed option to keep the board exactly same every time
     if epsilon is being used, it should be between 0 to 1
-    use negative epsilon in case using on policy algorithms
-    this function utilises the parallel numpy env
-    play_game is for the basic env implementation
 
     Parameters
     ----------
@@ -148,14 +30,8 @@ def play_game2(env, agent, n_actions, n_games=100, epsilon=0.01, record=True,
         no epsilon, and > 0 means always random policy
     record : bool, optional
         whether to add frames to agent buffer
-    verbose : bool, optional
-        whether to show progress (deprecated)
     reset_seed : bool, optional
         whether to reset numpy seed every time
-    sample_actions : bool, optional
-        whether to sample actions from agent probability dist
-    reward_type : str, optional
-        'current' or 'discounted future', latter used in policy gradient
     frame_mode : bool, optional
         whether to run parallel env based on count of frames or count of games
     total_frames : int, optional
@@ -177,7 +53,7 @@ def play_game2(env, agent, n_actions, n_games=100, epsilon=0.01, record=True,
         useful in stateful as env could be running from some intermediate state
     games : int
         total no of games that have terminated, not useful in stateful as
-        env could be running from some intermediate state  
+        env could be running from some intermediate state
     '''
     rewards = 0 # to keep track of total reward across games
     lengths = 0 # to keep track of total length across all games
@@ -186,60 +62,32 @@ def play_game2(env, agent, n_actions, n_games=100, epsilon=0.01, record=True,
     s = env.reset(stateful)
     # this done is just for first run of the while loop
     done = np.zeros((1,), dtype=np.uint8)
-    # the following is useful for discounted rewards as not known in advance
-    s_list, action_list, reward_list, next_s_list, done_list, legal_moves_list \
-                = [], [], [], [], [], []
     frames, games = 0, 0
 
-    '''3 conditions to check, 
+    '''3 conditions to check,
     1) if not using frame mode then all games should not have ended
     2) if using frame mode and total games is not provided, then fames
        playes should be less than total frames asked for
     3) if using frame mode and total games is provded, then total games
        playes < total games asked for
-    ''' 
+    '''
     while(not frame_mode and not done.all()) or \
          (frame_mode and total_games is None and frames < total_frames) or\
          (frame_mode and total_games is not None and games < total_games):
         legal_moves = env.get_legal_moves()
         if(np.random.random() <= epsilon):
             # use epsilon greedy policy to get next action
-            # action = np.random.choice(n_actions, n_games)
-            action = np.argmax(np.where(legal_moves>0, 
+            action = np.argmax(np.where(legal_moves>0,
                         np.random.random((n_games, n_actions)),-1), axis=1)
         else:
-            # else select action using agent outputs
-            if(sample_actions):
-                # sample from prob dist
-                probs = agent.get_action_proba(s)
-                # direct np.random.choice cannot be used on matrix
-                # so we get cumsum and the generate random nos to select an "interval"
-                # through which we can pick the action to be selected
-                action = ((probs/probs.sum(axis=1).reshape(-1,1)).cumsum(axis=1)\
-                          <np.random.random((probs.shape[0],1))).sum(axis=1)
-                action[action==4] = 3
-            else:
-                # get action with best q value
-                action = agent.move(s, legal_moves, env.get_values())
-        # take 1 step in env across all games 
+            # get action with best q value
+            action = agent.move(s, legal_moves)
+        # take 1 step in env across all games
         next_s, reward, done, info, next_legal_moves = env.step(action)
 
         if(record):
-            # handle (info['termination_reason'] != 'time_up') later
-            if(reward_type == 'current'):
-                agent.add_to_buffer(s, action, reward, next_s, done, 
-                                    next_legal_moves)
-            elif(reward_type == 'discounted_future'):
-                # add everything later to the buffer
-                s_list.append(s.copy())
-                action_list.append(action)
-                reward_list.append(reward)
-                next_s_list.append(next_s.copy())
-                done_list.append(done)
-                legal_moves_list.append(next_legal_moves)
-            else:
-                assert reward_type in ['current', 'discounted_future'], \
-                        'reward type not understood !'
+            agent.add_to_buffer(s, action, reward, next_s, done,
+                                next_legal_moves)
         s = next_s.copy()
         rewards += np.dot(done, info['cumul_rewards'])
         frames += n_games
@@ -247,23 +95,42 @@ def play_game2(env, agent, n_actions, n_games=100, epsilon=0.01, record=True,
         # get only lengths where game ended
         lengths += np.dot(done, info['length'])
 
-    # if using future discounted rewards, then add everything to buffer here
-    if(record and reward_type == 'discounted_future'):
-        reward_list = calculate_discounted_rewards(reward_list, agent.get_gamma())
-        for i in range(len(reward_list)):
-            agent.add_to_buffer(s_list[i], action_list[i], reward_list[i],\
-                                next_s_list[i], done_list[i], legal_moves_list[i])
-    
     # since not frame mode, calculate lenghts at the end to avoid
-    # double counting 
+    # double counting
     if(not frame_mode):
         lengths = np.dot(done, info['length'])
         rewards = np.dot(done, info['cumul_rewards'])
-    
+
     return rewards, lengths, games
 
 def visualize_game(env, agent, path='images/game_visual.png', debug=False,
                     animate=False, fps=10):
+    '''
+    play one game greedily with the agent (single game env Snake) and plot it,
+    each frame shows the board with the time, score and the Q values of the
+    4 actions in the title
+
+    Parameters
+    ----------
+    env : Snake
+        single game environment
+    agent : DeepQLearningAgent
+    path : str, optional
+        output file, .gif or .mp4 when animate is True, image otherwise
+    debug : bool, optional
+        print the step by step details
+    animate : bool, optional
+        save an animation instead of a grid of all the frames
+    fps : int, optional
+        frames per second of the animation
+
+    Returns
+    -------
+    time : int
+        total time steps the game lasted
+    score : int
+        food eaten in the game
+    '''
     print('Starting Visualization')
     game_images = []
     qvalues = []
@@ -276,7 +143,7 @@ def visualize_game(env, agent, path='images/game_visual.png', debug=False,
     while(not done):
         # print('frame no ', len(game_images))
         legal_moves = env.get_legal_moves()
-        a = agent.move(s, legal_moves, env.get_values())
+        a = agent.move(s, legal_moves)
         next_s, r, done, info, _ = env.step(a)
         qvalues.append(agent._get_model_outputs(s)[0])
         food_count.append(info['food'])
@@ -293,7 +160,7 @@ def visualize_game(env, agent, path='images/game_visual.png', debug=False,
         food_count.append(food_count[-1])
         game_images.append(game_images[-1])
     # plot the game
-    if(animation):
+    if(animate):
         fig, axs = plt.subplots(1, 1,
                         figsize=(board_size//2 + 1,board_size//2 + 1))
         anim = animation.FuncAnimation(fig, anim_frames_func,
@@ -301,8 +168,18 @@ def visualize_game(env, agent, path='images/game_visual.png', debug=False,
                               blit=False, interval=10,
                               repeat=True, init_func=None,
                               fargs=(axs, color_map, food_count, qvalues))
-        # anim.save(path, writer='imagemagick', fps=5) # too much memory intensive
-        anim.save(path, writer=animation.writers['ffmpeg'](fps=fps, metadata=dict(artist='Me'), bitrate=1800))
+        if(path.endswith('.gif')):
+            anim.save(path, writer=animation.PillowWriter(fps=fps))
+            if(shutil.which('ffmpeg') is not None):
+                # matplotlib gifs are large, recompress with a small optimized
+                # palette and only the changed regions per frame (~3x smaller)
+                tmp = path[:-4] + '_tmp.gif'
+                subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', path, '-vf',
+                    'split[s0][s1];[s0]palettegen=max_colors=32:stats_mode=diff[p];'
+                    '[s1][p]paletteuse=diff_mode=rectangle', tmp], check=True)
+                os.replace(tmp, path)
+        else:
+            anim.save(path, writer=animation.writers['ffmpeg'](fps=fps, bitrate=1800))
     else:
         ncols = 5
         nrows = len(game_images)//ncols + (1 if len(game_images)%ncols > 0 else 0)
@@ -318,13 +195,10 @@ def visualize_game(env, agent, path='images/game_visual.png', debug=False,
                 else:
                     fig.delaxes(axs[i, j])
         fig.savefig(path, bbox_inches='tight')
+    plt.close(fig)
+    return game_images[-1][1], food_count[-1]
 
 # some functions for matplotlib animation
-def anim_init_func(axs):
-    ''' initialize a plain grid to plot the board '''
-    axs.clear
-    return axs
-
 def anim_frames_func(board_time, axs, color_map, food_count, qvalues):
     ''' use the board to prepare the actual game grid '''
     axs.clear()
@@ -345,47 +219,3 @@ def anim_frames_func(board_time, axs, color_map, food_count, qvalues):
     axs.set_title(title)
     plt.tight_layout()
     return axs
-
-def plot_logs(data, title="Rewards and Loss Curve for Agent",
-                    loss_titles=['Loss']):
-    '''
-    utility function to plot the learning curves
-    loss_index is only applicable if the object is a
-    example usage:
-    python -c "from utils import plot_logs; plot_logs('model_logs/v15.2.csv')"
-    python -c "from utils import plot_logs; plot_logs('model_logs/v15.3.csv', loss_titles=['Total Loss', 'Actor Loss', 'Critic Loss'])"
-    '''
-    loss_count = 1
-    if(isinstance(data, str)):
-        # read from file and plot
-        data = pd.read_csv(data)
-        if(data['loss'].dtype == 'O'):
-            # get no of values in loss
-            loss_count = len(data.iloc[0, data.columns.tolist().index('loss')].replace('[', '').replace(']', '').split(','))
-            for i in range(loss_count):
-                data['loss_{:d}'.format(i)] = data['loss'].apply(lambda x: float(x.replace('[', '').replace(']', '').split(',')[i]))
-            if(len(loss_titles) != loss_count):
-                loss_titles = loss_titles[0] * loss_count
-    elif(isinstance(data, dict)):
-        # use the lists in dict to plot
-        pass
-    else:
-        print('Provide a dictionary or file path for the data')
-    fig, axs = plt.subplots(1 + loss_count + 1 if 'length_mean' in data.columns else 0, 1, figsize=(8, 8))
-    axs[0].set_title(title)
-    index = 0
-    if('length_mean' in data.columns):
-        axs[0].plot(data['iteration'], data['length_mean'])
-        axs[0].set_ylabel('Mean Length')
-        index = 1        
-    
-    axs[index].plot(data['iteration'], data['reward_mean'])
-    axs[index].set_ylabel('Mean Reward')
-    index += 1
-
-    for i in range(index, index+loss_count):
-        axs[i].plot(data['iteration'], data['loss_{:d}'.format(i-index) if loss_count > 1 else 'loss'])
-        axs[i].set_ylabel(loss_titles[i-index])
-        axs[i].set_xlabel('Iteration')
-    plt.tight_layout()
-    plt.show()

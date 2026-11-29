@@ -86,8 +86,8 @@ class Snake:
     done = 0
     while(not done):
         legal_moves = env.get_legal_moves()
-        next_s, r, done, info, next_legal_moves = \
-            agent.move(s, legal_moves, env.get_values())
+        action = agent.move(s, legal_moves)
+        next_s, r, done, info, next_legal_moves = env.step(action)
         s = next_s.copy()
 
     Attributes
@@ -138,7 +138,8 @@ class Snake:
         
     """
     def __init__(self, board_size=10, frames=2, start_length=5, seed=42,
-                 max_time_limit=298, obstacles=False, version=''):
+                 max_time_limit=298, obstacles=False, version='',
+                 obstacles_board='obstacles_board'):
         """Initializer for the snake class. Some of the attributes are
         initialized here while the remaining are done in the reset function
         depending on which need to be refreshed every time game restarts
@@ -161,6 +162,9 @@ class Snake:
         version : str, optional
             Model version from which to pickup obstacle boards, should be given
             if obstacles is set to True
+        obstacles_board : str, optional
+            File name inside models/version to read the obstacle boards from,
+            eg. obstacles_board_test_8 for out of sample boards
         """
         
         # self._value = {'snake':255, 'board':0, 'food':128, 'head':180, 'border':80}
@@ -181,6 +185,7 @@ class Snake:
         # obstacles
         self._obstacles = obstacles
         self._version = version
+        self._obstacles_board = obstacles_board
         # other variables that can be quickly reused across multiple games
         # self._get_static_board_template()
 
@@ -197,7 +202,7 @@ class Snake:
             self._static_board_template[self._board_size-1, :] = self._value['border']
         else:
             # read obstacles boards from file and randomly select one
-            with open('models/{:s}/obstacles_board'.format(self._version), 'rb') as f:
+            with open('models/{:s}/{:s}'.format(self._version, self._obstacles_board), 'rb') as f:
                 self._static_board_template = pickle.load(f)
 
             self._static_board_template = self._static_board_template[\
@@ -299,12 +304,6 @@ class Snake:
     def get_n_frames(self):
         """Gets frame count"""
         return self._n_frames
-
-    def get_values(self):
-        """Gets dictionary containing values for different
-        board parts (snake, head, food, border)
-        """
-        return self._value
 
     def get_num_actions(self):
         """Gets total count of actions in environment"""
@@ -618,8 +617,8 @@ class SnakeNumpy:
     s = env.reset()
     while(some condition):
         legal_moves = env.get_legal_moves()
-        next_s, r, done, info, next_legal_moves = \
-            agent.move(s, legal_moves, env.get_values())
+        action = agent.move(s, legal_moves)
+        next_s, r, done, info, next_legal_moves = env.step(action)
         s = next_s.copy()
     
     Attributes
@@ -729,7 +728,8 @@ class SnakeNumpy:
         model version string
     """
     def __init__(self, board_size=10, frames=2, games=10, start_length=2, seed=42,
-                 max_time_limit=298, frame_mode=False, obstacles=False, version=''):
+                 max_time_limit=298, frame_mode=False, obstacles=False, version='',
+                 obstacles_board='obstacles_board'):
         """Initialization function for the environment. Not all the attributes
         are populated here. Some will be populated in the reset function so
         that the same environment can be used multiple times
@@ -751,6 +751,12 @@ class SnakeNumpy:
             maximum time to run any game for (-1 means forever)
         frame_mode : bool
             whether to run the environment in a frame mode or not
+        obstacles : bool
+            whether to use the obstacle boards saved in models/version
+        version : str
+            model version from which to pickup the obstacle boards
+        obstacles_board : str
+            file name inside models/version to read the obstacle boards from
         """
         # self._value = {'snake':255, 'board':0, 'food':128, 'head':180, 'border':80}
         self._value = {'snake':1, 'board':0, 'food':3, 'head':2, 'border':4}
@@ -790,6 +796,7 @@ class SnakeNumpy:
         # whether to have obstacles
         self._obstacles = obstacles
         self._version = version
+        self._obstacles_board = obstacles_board
 
     def _queue_to_board(self):
         """Convert the current queue of frames to a tensor by stacking all
@@ -902,7 +909,7 @@ class SnakeNumpy:
             self._border_random = np.zeros((self._n_games, self._board_size, self._board_size)) \
                             + self._border_random
         else:
-            with open('models/{:s}/obstacles_board'.format(self._version), 'rb') as f:
+            with open('models/{:s}/{:s}'.format(self._version, self._obstacles_board), 'rb') as f:
                 self._border_random = pickle.load(f)
             self._border_random *= self._value['border']
             # self._border_random[1:,:,:] = self._border_random[0,:,:]
@@ -1002,27 +1009,6 @@ class SnakeNumpy:
             count of frames kept in environment history
         """
         return self._n_frames
-
-    def get_head_value(self):
-        """Returns value of snake head in board representation
-
-        Returns
-        -------
-        value : int
-            the value of the snake head
-        """
-        return self._value['head']
-
-    def get_values(self):
-        """Returns the dictionary containing numeric values of
-        different game components, see init for definition
-        
-        Returns
-        -------
-        _value : dict
-            contains numeric mapping for all the game elements
-        """
-        return self._value
 
     def get_legal_moves(self):
         """Get legal moves for the current board state using
@@ -1150,6 +1136,7 @@ class SnakeNumpy:
         self._time[f] = 0
         self._done[f] = 0
         self._cumul_rewards[f] = 0
+        self._count_food[f] = 0
         self._get_food()
         self._set_first_frame()
         # copy the first frame (without food) to all the remaining
