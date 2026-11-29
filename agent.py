@@ -4,7 +4,6 @@ Deep Q Learning agent for the snake game, implemented in PyTorch
 from replay_buffer import ReplayBufferNumpy
 import numpy as np
 import json
-import os
 import torch
 import torch.nn as nn
 
@@ -161,9 +160,9 @@ class Agent():
 
 class DQNModel(nn.Module):
     """PyTorch network which evaluates Q values for a given state input.
-    The architecture is read from the model_config json (same format as
-    used earlier for Keras), the json layer arguments are translated to
-    their PyTorch equivalents
+    The architecture is read from the model_config json, the json layer
+    arguments (filters, kernel_size, padding, units, activation, name) are
+    translated to their PyTorch equivalents
 
     Input is expected in channels_last format, i.e.
     batch * board_size * board_size * frames (same as the env output),
@@ -172,8 +171,8 @@ class DQNModel(nn.Module):
     Attributes
     ----------
     layer_blocks : nn.ModuleDict
-        Ordered dict of named layers (layer + activation), names are the same
-        as the Keras names where given (eg. action_prev_dense, action_values)
+        Ordered dict of named layers (layer + activation), named after the
+        json config keys or their name field (eg. action_prev_dense, action_values)
     """
     _activations = {'relu': nn.ReLU, 'sigmoid': nn.Sigmoid, 'tanh': nn.Tanh,
                     'softmax': lambda: nn.Softmax(dim=1)}
@@ -181,8 +180,8 @@ class DQNModel(nn.Module):
     def __init__(self, board_size, n_frames, n_actions, model_config):
         super().__init__()
         self.layer_blocks = nn.ModuleDict()
-        # dummy input used to infer the shapes of the layers (Keras does
-        # this automatically, PyTorch needs in_channels/in_features)
+        # dummy input used to infer the shapes of the layers, as PyTorch
+        # needs in_channels/in_features of every layer
         x = torch.zeros((1, n_frames, board_size, board_size))
         for layer in model_config:
             l = model_config[layer]
@@ -211,8 +210,7 @@ class DQNModel(nn.Module):
         self._init_weights()
 
     def _init_weights(self):
-        """Use the same initialization as Keras defaults
-        (glorot uniform for weights, zeros for bias)"""
+        """Initialize with glorot (xavier) uniform weights and zero bias"""
         for m in self.modules():
             if(isinstance(m, (nn.Conv2d, nn.Linear))):
                 nn.init.xavier_uniform_(m.weight)
@@ -234,8 +232,8 @@ class DQNModel(nn.Module):
         return x
 
 class _ChannelsLastFlatten(nn.Module):
-    """Flatten in the same order as Keras does for channels_last data
-    (height, width, channels) so that weights are interchangeable"""
+    """Flatten in channels_last order (height, width, channels), the
+    saved models depend on this order of the flattened features"""
     def forward(self, x):
         return x.permute(0, 2, 3, 1).flatten(1)
 
@@ -270,7 +268,6 @@ class DeepQLearningAgent(Agent):
     def reset_models(self):
         """ Reset all the models by creating new networks"""
         self._model = self._agent_model()
-        # equivalent of model.compile in Keras
         self._optimizer = self._get_optimizer(self._model.parameters())
         if(self._use_target_net):
             self._target_net = self._agent_model()
@@ -280,8 +277,7 @@ class DeepQLearningAgent(Agent):
             self.update_target_net()
 
     def _get_optimizer(self, params):
-        """Optimizer matching Keras RMSprop(0.0005) defaults
-        (Keras rho=0.9, epsilon=1e-7; PyTorch defaults differ)"""
+        """RMSprop optimizer used for training (lr 0.0005, alpha 0.9, eps 1e-7)"""
         return torch.optim.RMSprop(params, lr=0.0005, alpha=0.9, eps=1e-7)
 
     def _prepare_input(self, board):
@@ -404,8 +400,6 @@ class DeepQLearningAgent(Agent):
 
     def load_model(self, file_path='', iteration=None):
         """Load models from disk using PyTorch's state_dict (.pt format)
-        if the .pt file is not available but an older Keras .h5 weights
-        file is, the Keras weights are converted and loaded (needs h5py)
 
         Parameters
         ----------
@@ -417,48 +411,17 @@ class DeepQLearningAgent(Agent):
         Raises
         ------
         FileNotFoundError
-            If neither the .pt nor the .h5 file could be located
+            If the .pt file could not be located
         """
         if(iteration is not None):
             assert isinstance(iteration, int), "iteration should be an integer"
         else:
             iteration = 0
-        self._load_weights(self._model, "{}/model_{:04d}".format(file_path, iteration))
+        self._model.load_state_dict(torch.load("{}/model_{:04d}.pt".format(file_path, iteration),
+                                               map_location=self._device))
         if(self._use_target_net):
-            self._load_weights(self._target_net, "{}/model_{:04d}_target".format(file_path, iteration))
-
-    def _load_weights(self, model, path):
-        """Load weights from path.pt, or fall back to Keras path.h5"""
-        if(os.path.isfile(path + '.pt')):
-            model.load_state_dict(torch.load(path + '.pt', map_location=self._device))
-        elif(os.path.isfile(path + '.h5')):
-            self._load_keras_h5(model, path + '.h5')
-        else:
-            raise FileNotFoundError("Couldn't locate {:s}.pt or .h5".format(path))
-
-    def _load_keras_h5(self, model, path):
-        """Convert weights saved by Keras model.save_weights into the
-        PyTorch model. Layers with weights are matched in order.
-        Conv kernels go from (h, w, in, out) to (out, in, h, w) and
-        Dense kernels from (in, out) to (out, in)"""
-        import h5py
-        layers = [m for m in model.modules() if isinstance(m, (nn.Conv2d, nn.Linear))]
-        with h5py.File(path, 'r') as f:
-            weights = []
-            for name in f.attrs['layer_names']:
-                g = f[name.decode() if isinstance(name, bytes) else name]
-                w_names = [n.decode() if isinstance(n, bytes) else n for n in g.attrs['weight_names']]
-                if(len(w_names) > 0):
-                    weights.append([np.array(g[n]) for n in w_names])
-        assert len(weights) == len(layers), "Keras and PyTorch models do not match"
-        with torch.no_grad():
-            for layer, (kernel, bias) in zip(layers, weights):
-                if(isinstance(layer, nn.Conv2d)):
-                    kernel = kernel.transpose(3, 2, 0, 1)
-                else:
-                    kernel = kernel.T
-                layer.weight.copy_(torch.as_tensor(kernel))
-                layer.bias.copy_(torch.as_tensor(bias))
+            self._target_net.load_state_dict(torch.load("{}/model_{:04d}_target.pt".format(file_path, iteration),
+                                                        map_location=self._device))
 
     def print_models(self):
         """Print the current models and their parameter counts"""

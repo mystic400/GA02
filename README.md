@@ -62,8 +62,11 @@ agent.update_target_net() # update the target network
 ```
 
 ## Usage
+The code runs in the conda environment of the course, [completeEnv.yaml](completeEnv.yaml) (Python 3.7, PyTorch 1.12),
+and in newer environments (tested with Python 3.14, PyTorch 2.14, see [requirements.txt](requirements.txt)).
 ```bash
-pip install -r requirements.txt
+conda env create -f completeEnv.yaml   # creates the environment uitnn
+conda activate uitnn
 python training.py            # trains v17.1, logs to model_logs/v17.1.csv, saves models/v17.1/model_*.pt
 python comparison_plots.py    # training curve -> images/model_logs_v17.1.png
 python game_visualization.py  # sample game gifs -> images/ (uses ffmpeg to compress the gifs if available)
@@ -107,7 +110,19 @@ Sample game from the trained [agent](models/v17.1/model_175000.pt) on empty boar
 Sample game from the trained [agent](models/v17.1/model_175000.pt) on board with more obstacles (14)<br>
 <img width="400" height="400" src="images/game_visual_v17.1_175000_14_ob_0.gif" alt="model v17.1 agent">
 
-## Original TensorFlow model
-The weights of the original TensorFlow/Keras v17.1 model are kept in [models/v17.1/model_163500.h5](models/v17.1/model_163500.h5).
-`DeepQLearningAgent.load_model` converts them automatically when no `.pt` file exists for the iteration (needs `h5py`), e.g.
-`agent.load_model(file_path='models/v17.1', iteration=163500)`.
+## Comparison with the original TensorFlow model
+This code base was ported from the original TensorFlow implementation of snake-rl to PyTorch. The original v17.1 model
+(trained with TensorFlow, iteration 163,500) was evaluated with its weights converted to PyTorch, in exactly the same way as
+the PyTorch model: 1,024 greedy games per board type with the same seeds (food eaten per game, and the share of games that ended by looping until the time limit):
+
+| Board | Mean food, PyTorch (175,000) | Mean food, TensorFlow (163,500) | Looping, PyTorch | Looping, TensorFlow |
+|-------|------------------------------|---------------------------------|------------------|---------------------|
+| Training boards (8 obstacles) | 19.8 | 17.5 | 13.0% | 18.1% |
+| Out of sample boards (8 obstacles) | 20.6 | 18.1 | 11.7% | 18.9% |
+| Empty board | 27.1 | 24.9 | 1.6% | 0.9% |
+| Board with 14 obstacles | 13.4 | 12.5 | 26.8% | 27.8% |
+
+The PyTorch model eats about 2 to 2.6 more food per game on the training, out of sample and empty boards, and about 1 more on the
+board with 14 obstacles. Both are single training runs, so this shows that the PyTorch port trains at least as well as the
+original rather than that it trains better in general. The training curves of both runs are compared in the [Training](#training) section.
+The original TensorFlow weights and code are not part of this repository.

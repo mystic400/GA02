@@ -91,7 +91,7 @@ def play_game2(env, agent, n_actions, n_games=100, epsilon=0.01, record=True,
         s = next_s.copy()
         rewards += np.dot(done, info['cumul_rewards'])
         frames += n_games
-        games += done.sum()
+        games += int(done.sum())
         # get only lengths where game ended
         lengths += np.dot(done, info['length'])
 

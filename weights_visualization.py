@@ -35,7 +35,7 @@ agent.load_model(file_path='models/{:s}/'.format(version), iteration=iteration)
 
 # define temporary model to get intermediate outputs
 layer_num = 1
-# Keras layer index 0 was the Input layer, PyTorch model has no input layer
+# layer_num counts the layers from 1 (1 = first conv layer)
 def model_temp_predict(x):
     with torch.no_grad():
         # normalize the board the same way as when the agent plays
@@ -46,7 +46,7 @@ print('selected layer shape : ', output_temp.shape)
 
 # save layer weights
 plt.clf()
-# PyTorch conv weights are (out, in, h, w), transpose to Keras (h, w, in, out)
+# conv weights are (out, in, h, w), transpose to (h, w, in, out) for plotting
 w = list(agent._model.layer_blocks.values())[layer_num-1][0].weight.detach().cpu().numpy().transpose(2, 3, 1, 0)
 nrows, ncols = (w.shape[2]*w.shape[3])//8, 8
 fig, axs = plt.subplots(nrows, ncols, figsize=(17, 17))
